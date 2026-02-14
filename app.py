@@ -1,71 +1,96 @@
 import streamlit as st
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime
+import urllib.parse
 import time
 
-# إعدادات الصفحة والستايل Cyberpunk
-st.set_page_config(page_title="Nokia NOC Dashboard", layout="wide")
+# إعدادات الواجهة الاحترافية
+st.set_page_config(page_title="NOKIA NOC - PRO VERSION", layout="wide", initial_sidebar_state="collapsed")
 
+# ستايل سايبر بانك مطور (Cyberpunk CSS)
 st.markdown("""
     <style>
-    .main { background-color: #0d1117; color: #00f2ff; }
-    .stTable { border: 1px solid #00f2ff; }
-    h1 { color: #ff0055; text-shadow: 2px 2px #000; }
-    .sla-violation { background-color: #ff0055 !important; color: white; font-weight: bold; }
-    .mass-outage { background-color: #ffaa00 !important; animation: blinker 1s linear infinite; }
-    @keyframes blinker { 50% { opacity: 0; } }
+    .main { background-color: #050505; color: #00f2ff; font-family: 'Segoe UI', sans-serif; }
+    .stApp { background: linear-gradient(180deg, #050505 0%, #0a0a12 100%); }
+    .metric-card { background: rgba(0, 242, 255, 0.05); border: 1px solid #00f2ff; border-radius: 10px; padding: 15px; text-align: center; box-shadow: 0 0 10px #00f2ff; }
+    .violation-card { background: rgba(255, 0, 85, 0.1); border: 1px solid #ff0055; border-radius: 10px; padding: 15px; text-align: center; box-shadow: 0 0 10px #ff0055; animation: blinker 1.5s linear infinite; }
+    @keyframes blinker { 50% { opacity: 0.6; } }
+    h1 { color: #ff0055; text-shadow: 0 0 20px #ff0055; font-weight: bold; text-align: center; }
+    .stDataFrame { border: 1px solid #00f2ff; border-radius: 10px; }
     </style>
     """, unsafe_allow_html=True)
 
-st.title("⚡ NOKIA NOC - CYBERPUNK REAL-TIME MONITOR")
-
-# دالة لتشغيل السرينة (تنبيه صوتي)
-def play_siren():
-    audio_html = """
-        <audio autoplay loop>
+# دالة الإنذار الصوتي
+def trigger_siren():
+    siren_html = """
+        <audio autoplay>
             <source src="https://www.soundjay.com/buttons/beep-01a.mp3" type="audio/mpeg">
         </audio>
     """
-    st.markdown(audio_html, unsafe_allow_html=True)
+    st.markdown(siren_html, unsafe_allow_html=True)
 
-# محاكاة لرفع الملف (لحد ما نربط الإيميل)
-uploaded_file = st.file_uploader("Upload Nokia Alarm Excel", type=['xlsx', 'csv'])
+st.markdown("<h1>⚡ NOKIA NOC ULTIMATE DASHBOARD</h1>", unsafe_allow_html=True)
+
+# رفع الملف
+uploaded_file = st.file_uploader("📂 Drop Nokia Excel Report Here", type=['xlsx'])
 
 if uploaded_file:
     df = pd.read_excel(uploaded_file)
-    
-    # تحويل الوقت
     df['Alarm Time'] = pd.to_datetime(df['Alarm Time'])
     now = datetime.now()
+    df['Duration (Min)'] = ((now - df['Alarm Time']).dt.total_seconds() / 60).astype(int)
 
-    # 1. حساب الـ SLA (أكثر من 60 دقيقة)
-    df['Duration_Min'] = (now - df['Alarm Time']).dt.total_seconds() / 60
-    df['SLA_Status'] = df['Duration_Min'].apply(lambda x: 'VIOLATED' if x > 60 else 'OK')
+    # --- منطق الـ Mass Outage ---
+    # بنشوف لو فيه أكتر من موقع في نفس العنوان وقعوا في وقت متقارب
+    mass_outage_check = df.groupby(['Site Address', pd.Grouper(key='Alarm Time', freq='10T')]).size().reset_index(name='count')
+    mass_outages = mass_outage_check[mass_outage_check['count'] >= 3]
 
-    # 2. كشف الـ Mass Outage (3 مواقع في نفس العنوان في 10 دقايق)
-    mass_outage_sites = df.groupby(['Site Address', pd.Grouper(key='Alarm Time', freq='10T')]).size()
-    mass_outage_sites = mass_outage_sites[mass_outage_sites >= 3].reset_index()
+    # --- منطق الـ SLA ---
+    sla_violations = df[df['Duration (Min)'] >= 60]
 
-    # عرض التنبيهات الخطيرة
-    if not df[df['SLA_Status'] == 'VIOLATED'].empty or not mass_outage_sites.empty:
-        st.error("🚨 CRITICAL ALERTS DETECTED!")
-        play_siren()
-        if st.button("Mute Alarm"):
-            st.rerun()
+    # عرض العدادات في الأعلى
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown(f'<div class="metric-card"><h3>Total Alarms</h3><h2>{len(df)}</h2></div>', unsafe_allow_html=True)
+    with c2:
+        violation_style = "violation-card" if len(sla_violations) > 0 else "metric-card"
+        st.markdown(f'<div class="{violation_style}"><h3>SLA Violations (>60m)</h3><h2>{len(sla_violations)}</h2></div>', unsafe_allow_html=True)
+    with c3:
+        outage_style = "violation-card" if len(mass_outages) > 0 else "metric-card"
+        st.markdown(f'<div class="{outage_style}"><h3>Mass Outages</h3><h2>{len(mass_outages)}</h2></div>', unsafe_allow_html=True)
 
-    # عرض الجدول الرئيسي بستايل شيك
-    st.subheader("Current Alarms Status")
+    # تشغيل الإنذار لو فيه خطر
+    if len(sla_violations) > 0 or len(mass_outages) > 0:
+        trigger_siren()
+        st.warning("🚨 CRITICAL: SLA Violation or Mass Outage Detected!")
+
+    # الجدول الرئيسي بتنسيق ألوان
+    st.write("### 📊 Live Network Status")
     
-    # تنسيق الجدول للألوان
-    def highlight_rows(row):
-        if row['SLA_Status'] == 'VIOLATED':
-            return ['background-color: #ff0055; color: white'] * len(row)
+    def color_rows(row):
+        if row['Duration (Min)'] >= 60:
+            return ['background-color: rgba(255, 0, 85, 0.2)'] * len(row)
         return [''] * len(row)
 
-    st.dataframe(df.style.apply(highlight_rows, axis=1))
+    st.dataframe(df.style.apply(color_rows, axis=1), use_container_width=True)
 
-    # زرار الواتساب
-    if st.button("📱 Send Summary to WhatsApp Group"):
-        summary = f"NOC Update: {len(df[df['SLA_Status']=='VIOLATED'])} SLA Violations detected."
-        st.write(f"Directing to WhatsApp... [Summary: {summary}]")
-        # هنا بنحط لينك الـ API بتاع الواتساب
+    # --- قسم الواتساب ---
+    st.markdown("---")
+    if st.button("📱 Generate & Send WhatsApp Summary"):
+        # تجهيز نص الرسالة
+        msg = f"🚀 *NOC STATUS REPORT*\n\n"
+        if len(sla_violations) > 0:
+            msg += f"⚠️ *SLA Violations:* {len(sla_violations)} sites exceeded 1 hour.\n"
+            msg += f"Sites: {', '.join(sla_violations['Site Name'].astype(str).tolist())}\n\n"
+        if len(mass_outages) > 0:
+            msg += f"🔥 *MASS OUTAGE ALERT:* {len(mass_outages)} clusters affected!\n"
+        
+        msg += "Please check the dashboard for details."
+        
+        # لينك الواتساب (هنا تقدر تشيله وتحط رقمك أو يفتح الواتساب وأنت تختار الجروب)
+        encoded_msg = urllib.parse.quote(msg)
+        whatsapp_url = f"https://wa.me/?text={encoded_msg}"
+        st.markdown(f'<meta http-equiv="refresh" content="0;URL={whatsapp_url}">', unsafe_allow_html=True)
+
+else:
+    st.info("Waiting for Excel file upload... The system will monitor SLA & Mass Outages automatically.")
